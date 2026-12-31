@@ -9,3 +9,5 @@ kikiri-tts/
 __pycache__/
 *.pyc
 .env
+*.tar.gz
+paczka/

@@ -13,9 +13,11 @@
   "dataset_sources": [
     "andrzejgicala/czytaj-kokoro-pl-konfig",
     "andrzejgicala/czytaj-kokoro-pl-stage2",
-    "andrzejgicala/czytaj-kokoro-pl-dane-jan-staszczyk"
+    "andrzejgicala/czytaj-kokoro-pl-dane-jan-staszczyk-24h"
   ],
-  "kernel_sources": [],
+  "kernel_sources": [
+    "andrzejgicala/kokoro-pl-c-trening"
+  ],
   "competition_sources": [],
   "model_sources": []
 }

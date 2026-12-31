@@ -4,13 +4,13 @@ Training recipe, phoneme layer and tooling for the first native Polish version o
 [Kokoro-82M](https://huggingface.co/hexgrad/Kokoro-82M), the 82M-parameter open-weight TTS
 model (Apache-2.0, ~30x real-time on CPU). Kokoro ships 9 languages and no Polish.
 
-Status (11 October 2026): pipeline works end to end and **five native Polish voices are in daily use** in
+Status (31 December 2026): pipeline works end to end and **five native Polish voices are in daily use** in
 the author's reader app. Stage 1 (multi-narrator base) trained for 6 epochs on a 20-narrator / 20-hour subset
-(val loss plateau 0.324). Stage 2 (single narrator, about 4 to 4.5 h each) done for five Wolne Lektury narrators:
+(val loss plateau 0.324). Stage 2 (single narrator, about 4 to 4.5 h each; 12 h for the current Staszczyk) done for five Wolne Lektury narrators:
 
 | Narrator | Best epoch | Val loss | Date |
 |---|---|---|---|
-| Jan Staszczyk | e8 | **0.405** | 2026-10-09 |
+| Jan Staszczyk (12 h) | e12 | **0.397** | 2026-10-26 |
 | Joanna Domańska | e7 | 0.408 | 2026-10-02 |
 | Ewelina Pankowska | e9 | 0.409 | 2026-09-05 |
 | Wiktor Korzeniewski | e11 | 0.411 | 2026-09-20 |
@@ -34,6 +34,9 @@ Weights and voicepacks will be released on Hugging Face together with the bigger
 | `kaggle/A_wybor/` | Stage A (CPU): pull parquet shards from Hugging Face, write 16-bit wav + StyleTTS2 file lists + OOD texts. |
 | `kaggle/C_trening/` | Stage C (GPU): StyleTTS2 Stage 1 (multi-speaker) → Stage 2 (single narrator), checkpoint every 600 steps, resume from previous kernel output. |
 | `kaggle/A_lektor/` | Stage A for one narrator only (Stage 2 data): just that narrator's shards, capped at 1.5 h per audiobook so one book does not dominate. Faster to run locally (about 25 min) and upload as a Kaggle dataset; the Kaggle kernel version hung for 10 h once. |
+| `wl_klipy.py`, `zloz_24h.py` | Training clips straight from Wolne Lektury DAISY packages (mp3 + text + paragraph timing), cut at sentence boundaries with Whisper word timestamps and filtered by WER and speaking rate. Needed since the Hugging Face dataset disappeared. |
+| `wer_trudne.py` | WER on 25 hard Polish sentences: synthesis, then Whisper large-v3-turbo. |
+| `test_gpu/` | One-command, one-hour trial on a borrowed NVIDIA card (RTX 50xx ready, torch 2.8 + CUDA 12.8): does the recipe run, which batch fits, seconds per step, projected hours. Stops by itself, no sudo, writes `raport.txt`. `zbuduj_paczke.sh` builds the package with a small data sample. |
 | `kaggle/A_tar/` | Packs Stage A output into one tar (Kaggle serves output files one at a time and rate-limits parallel clients). |
 | `lightning/` | Same training on a Lightning AI Studio, with a pilot that restarts after the 4-hour session cap. |
 | `modal/` | Same training on Modal (Volume for data/checkpoints, L4/L40S). |
@@ -48,6 +51,8 @@ Weights and voicepacks will be released on Hugging Face together with the bigger
 - Data: [`datadriven-company/WolneLektury-TTS-Polish`](https://huggingface.co/datasets/datadriven-company/WolneLektury-TTS-Polish)
   (997 h, 24 kHz, 383 710 utterances, 108 professional audiobook narrators, CC BY-SA).
   An order of magnitude more than previous Polish open TTS efforts.
+  **The dataset has been unavailable since 11 November 2026** (HTTP 401). `wl_klipy.py` rebuilds clips from the
+  original Wolne Lektury recordings; about 70 % of the audio passes the filters.
 - G2P: espeak-ng `pl` via misaki, then the mapping in `konfig/pl_g2p.py` (digraph affricates first,
   then single symbols). Vocabulary coverage 100% on a 1000-sentence sample.
 - Two stages (StyleTTS2): Stage 1 multi-speaker base on 20+ narrators, Stage 2 on one target
@@ -115,6 +120,10 @@ Free quotas used: Kaggle 6 GPU-h/week (T4), Lightning 22 credits, Modal $30/mont
 - **2026-10-10**: whole English sentences read with English phonemes by the same Polish voice.
 - **2026-10-12**: about 8 % of WolneLektury-TTS-Polish clips are truncated (audio cut, full text); filter: drop clips above 19 chars/s.
 - **2026-10-26**: Staszczyk on 12 h of filtered audio (Kaggle v18/v19), best e12 (val 0.397). Phoneme map fix for "trz"/"drz" (trap 9).
+
+- **2026-11-12**: the Hugging Face dataset is gone; 13 h of new Staszczyk clips made from Wolne Lektury DAISY packages. Stage 2 on 24 h (half of the data per epoch, fresh process every epoch).
+- **2026-12-18**: Staszczyk on 24 h, e13 to e27: val loss drops from 0.414 to 0.405 by e15, then moves between 0.398 and 0.410 with no clear trend. More hours of one narrator do not help any more, the next step is a better Stage 1 base. (Not comparable 1:1 with 0.397 above: the validation phonemes changed with the "trz" fix.)
+- **2026-12-31**: `test_gpu/`: trial package for a borrowed RTX 5090 (install and start-up checked on a 6 GB laptop card, not yet run on a 5090).
 
 ## Credits
 

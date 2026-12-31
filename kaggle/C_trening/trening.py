@@ -25,11 +25,20 @@ from pathlib import Path
 # dataset czytaj-kokoro-pl-dane-joanna-domanska, ten sam przepis co Peszek (od Stage 1 e4, 10 epok, batch 3).
 # v17 (2026-10-09): piaty lektor Stage 2 = Jan Staszczyk (Andrzej wybral 3.10; Lightning bez kredytow), A lokalnie,
 # dataset czytaj-kokoro-pl-dane-jan-staszczyk.
+# v18 (2026-10-16): Staszczyk dalej, ale na 12 h jego nagran zamiast 4,5 h (Andrzej 11.10: "kolejne etapy danego glosu";
+# w zbiorze jest ~73 h Staszczyka). Wznowienie z v17 e8 (checkpoint w datasecie czytaj-kokoro-pl-dane-jan-staszczyk-12h,
+# wznowienie/jan_staszczyk/), EPOKI 12 = epoki 9, 10, 11. Epoka ~1,5 h (3x danych), wiec nowy proces CO EPOKE
+# (wyciek RAM ~15 MB/krok, epoka ~1470 krokow) i nie zaczynamy epoki, na ktora nie starczy budzetu.
+# v19 (2026-10-25): Staszczyk 12 h dalej, bo v18 jeszcze spadal (val 0,413 0,409 0,407). Wznowienie z v18 e11
+# przez kernel_sources (wlasne wyjscie v18, bez wgrywania 1,7 GB), EPOKI 15 = epoki 12, 13, 14 (~88 min/epoka).
+# v20 (2026-11-11): Staszczyk 24 h = stare 12 h + ~13 h klipow z DAISY Wolnych Lektur (zbior HF zniknal 11.11,
+# trening/wl_klipy.py), fonemy z poprawka trz, dataset czytaj-kokoro-pl-dane-jan-staszczyk-24h (e12 w wznowienie/).
+# POLOWKI: epoka = pol danych (~90 min), dalej co tydzien timer czytaj-kaggle-tydzien (wznowienie z wlasnego wyjscia).
 ETAP = int(os.environ.get("ETAP", "2"))            # 1 = baza wielolektorowa, 2 = jeden lektor
 LEKTOR = os.environ.get("LEKTOR", "jan_staszczyk")
 GODZINY_BUDZET = float(os.environ.get("GODZINY_BUDZET", "5.2"))   # kwota 6 h/tydz. (T4 Stage 2: 30 min/epoka)
 BATCH = int(os.environ.get("BATCH", "3"))          # Stage 2: slmadv wymaga >=2 probek (batch_percentage 0.5 -> batch >= 3); T4 15 GB
-EPOKI = int(os.environ.get("EPOKI", "10"))         # epochs_2nd LACZNIE (Pankowska: plateau ~e9 z 10; budzet i tak utnie)
+EPOKI = int(os.environ.get("EPOKI", "40"))         # epochs_2nd LACZNIE (Pankowska: plateau ~e9 z 10; budzet i tak utnie)
 MAX_LEN = int(os.environ.get("MAX_LEN", "160"))     # ramki mel; batch 3 x 160 zamiast 2 x 200 (Stage 2 joint = WavLM + dyskryminatory)
 
 def znajdz(znacznik, opis):
@@ -142,7 +151,8 @@ def ostatni_checkpoint(wzor):
     return (epokowe or krokowe or [None])[-1]
 
 
-EPOK_NA_PROCES = int(os.environ.get("EPOK_NA_PROCES", "3"))   # wyciek RAM w train_second: nowy proces co N epok
+POLOWKI = os.environ.get("POLOWKI", "1") == "1"                # patrz konfig(): epoka = polowa danych
+EPOK_NA_PROCES = int(os.environ.get("EPOK_NA_PROCES", "1"))   # wyciek RAM w train_second: nowy proces co N epok
 
 def konfig(epoki_do=None):
     """Pisze config; zwraca (sciezka, epoka_startowa). epoki_do ogranicza epochs_2nd (kawalkowanie procesu)."""
@@ -177,6 +187,10 @@ def konfig(epoki_do=None):
             cfg.update({"pretrained_model": wzn2, "load_only_params": False, "second_stage_load_pretrained": True})
             epoka_od = int(Path(wzn2).stem.split("_")[-1]) + 1     # patch epoch+1: pelna epoka N -> start od N+1
             print("Stage 2 WZNOWIENIE z:", wzn2, "-> epoka startowa", epoka_od, flush=True)
+        if POLOWKI and (lista / "train_list_a.txt").exists():
+            # duzy zbior (Staszczyk 24 h): epoka parzysta = polowka A, nieparzysta = B; proces = 1 epoka (EPOK_NA_PROCES 1)
+            cfg["data_params"]["train_data"] = str(lista / f"train_list_{'ab'[epoka_od % 2]}.txt")
+            print("polowka danych:", cfg["data_params"]["train_data"], flush=True)
         if epoki_do is not None:
             cfg["epochs_2nd"] = min(EPOKI, epoki_do)
     # NIE w log_dir: train_first kopiuje config do log_dir i pada na SameFileError
@@ -190,20 +204,20 @@ def trenuj_kawalkami():
     wznawia z ostatniego checkpointu (patche epoch+1 i module. robia wznowienie poprawnym). Stage 1: jeden proces."""
     if ETAP == 1:
         cfg_path, _ = konfig(); print(cfg_path.read_text()[:1500], flush=True); return trenuj(cfg_path)
-    kod = 0
+    kod = 0; trwanie = 0.0       # ile trwal ostatni proces (s) - nie zaczynamy, gdy budzet go nie pomiesci
     while True:
         wzn2 = ostatni_checkpoint("epoch_2nd_*.pth")
         epoka_od = int(Path(wzn2).stem.split("_")[-1]) + 1 if wzn2 else 0
         if epoka_od >= EPOKI:
             print(f"koniec: epoka startowa {epoka_od} >= EPOKI {EPOKI}", flush=True); break
         zostalo = GODZINY_BUDZET * 3600 - (time.time() - t_start)
-        if zostalo < 40 * 60:
-            print(f"koniec: zostalo {zostalo/60:.0f} min budzetu (< 40) - nie zaczynam kolejnej epoki", flush=True); break
+        if zostalo < max(40 * 60, 1.05 * trwanie):
+            print(f"koniec: zostalo {zostalo/60:.0f} min budzetu, ostatni proces {trwanie/60:.0f} min - nie zaczynam kolejnego", flush=True); break
         cfg_path, epoka_od = konfig(epoki_do=epoka_od + EPOK_NA_PROCES)
         print(f"--- proces: epoki {epoka_od}..{min(EPOKI, epoka_od + EPOK_NA_PROCES) - 1}, budzet {zostalo/3600:.2f} h ---", flush=True)
         print(cfg_path.read_text()[:1200], flush=True)
         przed = set(LOGS.glob("epoch_2nd_*.pth"))
-        kod = trenuj(cfg_path)
+        t0 = time.time(); kod = trenuj(cfg_path); trwanie = time.time() - t0
         nowe = set(LOGS.glob("epoch_2nd_*.pth")) - przed
         print(f"proces skonczyl z kodem {kod}, nowe checkpointy: {sorted(p.name for p in nowe)}", flush=True)
         if not nowe:
